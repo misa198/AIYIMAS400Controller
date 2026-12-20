@@ -5,14 +5,12 @@ import CoreBluetooth
 struct ContentView: View {
     @ObservedObject var model: SpeakerController
     @ObservedObject private var ble: BluetoothScan
-    let menuBarPanel: Bool
-    let onChangeMode: (PresentationMode) -> Void
+    let onTrayVisibilityChanged: (Bool) -> Void
 
-    init(model: SpeakerController, menuBarPanel: Bool, onChangeMode: @escaping (PresentationMode) -> Void) {
+    init(model: SpeakerController, onTrayVisibilityChanged: @escaping (Bool) -> Void) {
         self.model = model
         self.ble = model.ble
-        self.menuBarPanel = menuBarPanel
-        self.onChangeMode = onChangeMode
+        self.onTrayVisibilityChanged = onTrayVisibilityChanged
     }
 
     private var selectedIndex: Int? { model.nodes.firstIndex { $0.id == model.selected } }
@@ -36,31 +34,19 @@ struct ContentView: View {
                 }
                     .font(.callout).foregroundStyle(model.speaker == nil ? Color.secondary : Color.green)
                 Button("Refresh") { model.discover() }.disabled(model.busy)
-            }.padding(menuBarPanel ? 14 : 20)
+            }.padding(20)
             Divider()
             TabView {
                 audioTab.tabItem { Label("Controls", systemImage: "slider.horizontal.3") }
                 dspTab.tabItem { Label("DSP / EQ", systemImage: "waveform.path") }
                 bluetoothTab.tabItem { Label("Bluetooth", systemImage: "antenna.radiowaves.left.and.right") }
-                PresentationSettings(mode: menuBarPanel ? .menuBar : .window, onChangeMode: onChangeMode).tabItem { Label("Settings", systemImage: "gearshape") }
+                PresentationSettings(onTrayVisibilityChanged: onTrayVisibilityChanged).tabItem { Label("Settings", systemImage: "gearshape") }
             }.padding(14)
             Divider()
             HStack {
                 if model.busy { ProgressView().controlSize(.small) }
                 Text(model.status).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                 Spacer()
-                if menuBarPanel {
-                    Button {
-                        NSApp.terminate(nil)
-                    } label: {
-                        Image(systemName: "power")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.red)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Quit")
-                    .accessibilityLabel("Quit")
-                }
             }.padding(12)
         }
         .background {
@@ -78,7 +64,7 @@ struct ContentView: View {
                     HStack {
                         Image(systemName: "speaker.fill")
                         Slider(value: $model.volume, in: 0...1, onEditingChanged: { editing in
-                            if !editing { model.action { try model.speaker?.setVolume(Float(model.volume)); model.refreshAudio() } }
+                            if !editing { model.setPlaybackVolume() }
                         }).disabled(model.speaker?.volume == nil)
                         Text("\(Int(model.volume * 100))%").monospacedDigit().frame(width: 54)
                         Button(model.speaker?.mute == true ? "Unmute" : "Mute") {

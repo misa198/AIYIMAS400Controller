@@ -35,6 +35,13 @@ final class SpeakerController: ObservableObject {
         volume = Double(speaker?.volume ?? 0)
     }
 
+    func setPlaybackVolume() {
+        action {
+            try speaker?.setVolume(Float(volume))
+        }
+        refreshAudio()
+    }
+
     func discover() {
         guard !busy else { return }
         busy = true; status = "Reading S400 USB DSP…"

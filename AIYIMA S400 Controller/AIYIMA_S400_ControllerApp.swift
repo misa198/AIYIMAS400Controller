@@ -1,28 +1,14 @@
 import SwiftUI
 import AppKit
 
-enum PresentationMode: String, CaseIterable, Identifiable {
-    case window
-    case menuBar
-
-    var id: String { rawValue }
-    var title: String { self == .window ? "Window" : "Menu bar panel" }
-
-    var activationPolicy: NSApplication.ActivationPolicy {
-        self == .window ? .regular : .accessory
-    }
-}
-
 final class ControllerPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
 
 @MainActor
-final class ControllerAppDelegate: NSObject, NSApplicationDelegate {
+final class ControllerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let controller = SpeakerController()
-    private var mode = UserDefaults.standard.string(forKey: "presentationMode")
-        .flatMap(PresentationMode.init(rawValue:)) ?? .window
     private var mainWindow: NSWindow?
     private var statusItem: NSStatusItem?
     private var menuPanel: ControllerPanel?
@@ -30,33 +16,37 @@ final class ControllerAppDelegate: NSObject, NSApplicationDelegate {
     private var globalClickMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "showTrayIcon") == nil {
+            defaults.set(defaults.string(forKey: "presentationMode") == "menuBar", forKey: "showTrayIcon")
+        }
+        NSApp.setActivationPolicy(.regular)
         installMenus()
-        presentSelectedMode()
+        showWindow()
+        setTrayVisible(defaults.bool(forKey: "showTrayIcon"))
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        false
+        statusItem == nil
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === mainWindow else { return }
+        if statusItem != nil {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if mode == .window {
-            showWindow()
-        }
+        closePanel()
+        showWindow()
         return true
     }
 
-    private func presentSelectedMode() {
-        NSApp.setActivationPolicy(mode.activationPolicy)
-        switch mode {
-        case .window: showWindow()
-        case .menuBar: installStatusItem()
-        }
-    }
-
-    private func changeMode(to newMode: PresentationMode) {
-        guard newMode != mode else { return }
-        // Dispose of the previous presentation before constructing the next one.
-        if mode == .menuBar {
+    private func setTrayVisible(_ visible: Bool) {
+        if visible {
+            installStatusItem()
+        } else {
             closePanel()
             menuPanel?.contentViewController = nil
             menuPanel = nil
@@ -64,23 +54,18 @@ final class ControllerAppDelegate: NSObject, NSApplicationDelegate {
                 NSStatusBar.system.removeStatusItem(statusItem)
                 self.statusItem = nil
             }
-        } else {
-            mainWindow?.orderOut(nil)
         }
-        mode = newMode
-        UserDefaults.standard.set(newMode.rawValue, forKey: "presentationMode")
-        presentSelectedMode()
     }
 
     private func showWindow() {
+        NSApp.setActivationPolicy(.regular)
         let window: NSWindow
         if let mainWindow {
             window = mainWindow
         } else {
             let hosting = NSHostingController(rootView: ContentView(
                 model: controller,
-                menuBarPanel: false,
-                onChangeMode: { [weak self] in self?.changeMode(to: $0) }
+                onTrayVisibilityChanged: { [weak self] in self?.setTrayVisible($0) }
             ))
             window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 900, height: 690),
@@ -89,6 +74,7 @@ final class ControllerAppDelegate: NSObject, NSApplicationDelegate {
                 defer: false
             )
             window.title = "AIYIMA S400 Controller"
+            window.delegate = self
             window.contentViewController = hosting
             window.contentMinSize = NSSize(width: 820, height: 650)
             window.setContentSize(NSSize(width: 900, height: 690))
@@ -107,13 +93,14 @@ final class ControllerAppDelegate: NSObject, NSApplicationDelegate {
         if let button = item.button {
             button.image = NSImage(systemSymbolName: "hifispeaker.fill", accessibilityDescription: "AIYIMA S400")
             button.image?.isTemplate = true
-            button.toolTip = "AIYIMA S400 Controller"
+            button.toolTip = "AIYIMA S400 Controller · Right-click for window and Quit"
             button.target = self
             button.action = #selector(togglePanel)
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         let panel = ControllerPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 760, height: 650),
-            styleMask: [.borderless],
+            contentRect: NSRect(x: 0, y: 0, width: 340, height: 200),
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -125,11 +112,8 @@ final class ControllerAppDelegate: NSObject, NSApplicationDelegate {
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.animationBehavior = .none
-        panel.contentViewController = NSHostingController(rootView: ContentView(
-            model: controller,
-            menuBarPanel: true,
-            onChangeMode: { [weak self] in self?.changeMode(to: $0) }
-        ).frame(width: 760, height: 650))
+        panel.contentViewController = NSHostingController(rootView: TrayPanelView(model: controller)
+            .frame(width: 340, height: 200))
         panel.contentView?.wantsLayer = true
         panel.contentView?.layer?.cornerRadius = 14
         panel.contentView?.layer?.masksToBounds = true
@@ -138,12 +122,28 @@ final class ControllerAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func togglePanel() {
-        guard mode == .menuBar, let button = statusItem?.button, let panel = menuPanel else { return }
+        guard let button = statusItem?.button, let panel = menuPanel else { return }
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            closePanel()
+            let menu = NSMenu()
+            let openItem = menu.addItem(withTitle: "Open window", action: #selector(openMainWindow), keyEquivalent: "")
+            openItem.target = self
+            menu.addItem(.separator())
+            let quitItem = menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+            quitItem.target = NSApp
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
+            return
+        }
         if panel.isVisible {
             closePanel()
         } else {
             showPanel(panel, from: button)
         }
+    }
+
+    @objc private func openMainWindow() {
+        closePanel()
+        showWindow()
     }
 
     private func showPanel(_ panel: ControllerPanel, from button: NSStatusBarButton) {
@@ -159,7 +159,6 @@ final class ControllerAppDelegate: NSObject, NSApplicationDelegate {
         let initialFrame = reduceMotion ? frame : frame.offsetBy(dx: 0, dy: 7)
         panel.setFrame(initialFrame, display: true)
         panel.alphaValue = reduceMotion ? 1 : 0
-        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.invalidateShadow()
         monitorOutsideClicks()
@@ -313,26 +312,23 @@ enum AIYIMA_S400_ControllerApp {
 }
 
 struct PresentationSettings: View {
-    let mode: PresentationMode
-    let onChangeMode: (PresentationMode) -> Void
+    @AppStorage("showTrayIcon") private var showTrayIcon = false
+    let onTrayVisibilityChanged: (Bool) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             GroupBox("Appearance") {
                 VStack(alignment: .leading, spacing: 12) {
-                    Picker("Show controller as", selection: Binding(
-                        get: { mode },
-                        set: onChangeMode
-                    )) {
-                        ForEach(PresentationMode.allCases) { item in
-                            Text(item.title).tag(item)
+                    Toggle("Show menu bar icon", isOn: Binding(
+                        get: { showTrayIcon },
+                        set: { visible in
+                            showTrayIcon = visible
+                            onTrayVisibilityChanged(visible)
                         }
-                    }
-                    .pickerStyle(.radioGroup)
+                    ))
+                    .toggleStyle(.switch)
 
-                    Text(mode == .window
-                         ? "Open the controller as a regular macOS window."
-                         : "Open the controller from the speaker icon in the menu bar.")
+                    Text("Quick access to volume and sound modes from the menu bar.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
