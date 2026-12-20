@@ -47,11 +47,11 @@ version_settings=(CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO)
 if [[ -n "${RELEASE_VERSION:-}" ]]; then
     version_settings+=("MARKETING_VERSION=$RELEASE_VERSION")
 fi
-if [[ -n "${GITHUB_RUN_NUMBER:-}" ]]; then
+if [[ -z "${RELEASE_VERSION:-}" && -n "${GITHUB_RUN_NUMBER:-}" ]]; then
     version_settings+=("CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER")
 fi
 
-xcodebuild -project "$project/AIYIMA S400 Controller.xcodeproj" \
+xcodebuild -project "$project/AIYIMAS400Controller.xcodeproj" \
     -scheme "AIYIMA S400 Controller" -configuration Release \
     -destination 'generic/platform=macOS' -derivedDataPath "$work/derived" \
     ARCHS="$arch" ONLY_ACTIVE_ARCH=NO MACOSX_DEPLOYMENT_TARGET="$deployment_target" \

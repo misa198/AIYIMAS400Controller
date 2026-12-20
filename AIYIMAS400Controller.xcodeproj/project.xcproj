@@ -11,9 +11,9 @@
     ],
   },
   "files": [
-    { "kind": "folder", "path": "AIYIMA S400 Controller", "target-membership": [ "AIYIMA S400 Controller" ] },
-    { "kind": "folder", "path": "AIYIMA S400 ControllerTests", "target-membership": [ "AIYIMA S400 ControllerTests" ] },
-    { "kind": "folder", "path": "AIYIMA S400 ControllerUITests", "target-membership": [ "AIYIMA S400 ControllerUITests" ] },
+    { "kind": "folder", "path": "AIYIMAS400Controller", "target-membership": [ "AIYIMA S400 Controller" ] },
+    { "kind": "folder", "path": "AIYIMAS400ControllerTests", "target-membership": [ "AIYIMA S400 ControllerTests" ] },
+    { "kind": "folder", "path": "AIYIMAS400ControllerUITests", "target-membership": [ "AIYIMA S400 ControllerUITests" ] },
     { "path": "AppIcon.icon", "target-membership": [ "AIYIMA S400 Controller/resources" ] },
     {
       "kind": "group",
@@ -86,7 +86,7 @@
         "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
         "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
         "SWIFT_EMIT_LOC_STRINGS": "YES",
-        "SWIFT_OBJC_BRIDGING_HEADER": "AIYIMA S400 Controller/USB-Bridging-Header.h",
+        "SWIFT_OBJC_BRIDGING_HEADER": "AIYIMAS400Controller/USB-Bridging-Header.h",
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "5.0",
       },

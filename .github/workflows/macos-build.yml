@@ -13,6 +13,10 @@ on:
         type: string
         required: false
         default: ''
+      ref:
+        type: string
+        required: false
+        default: ''
 
 concurrency:
   group: macos-build-${{ github.workflow }}-${{ github.ref }}
@@ -32,6 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - name: Select Xcode 27.2
