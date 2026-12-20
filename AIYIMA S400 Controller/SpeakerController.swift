@@ -5,6 +5,7 @@ import Combine
 final class SpeakerController: ObservableObject {
     @Published private(set) var speaker: SpeakerOutput?
     @Published var volume = 0.0
+    @Published private(set) var volumeGain: ACPNode?
     @Published var nodes: [ACPNode] = []
     @Published var selected: UInt8?
     @Published private(set) var status = "Connect the USB DAC and read the DSP."
@@ -14,32 +15,90 @@ final class SpeakerController: ObservableObject {
     @Published private(set) var activePreset: SpeakerPreset?
     @Published private(set) var usbConnected = false
 
+    var canAdjustVolume: Bool { usbConnected && volumeGain != nil && !busy }
+
     let ble = BluetoothScan()
     private var basePreset: SpeakerPreset?
     private var loaded = false
+    private var usbDeviceID: UInt64?
+    private var usbMonitor: AnyCancellable?
     private static let dspQueue = DispatchQueue(label: "local.s400.dsp", qos: .userInitiated)
 
     func loadOnce() {
         guard !loaded else { return }
         loaded = true
         refreshAudio()
-        discover()
+        usbDeviceID = ACP.connectedUSBDeviceID()
+        if usbDeviceID != nil { discover() }
+        usbMonitor = Timer.publish(every: 1, on: .main, in: .common).autoconnect().sink { [weak self] _ in
+            self?.checkUSBConnection()
+        }
     }
 
-    func action(_ work: () throws -> Void) {
-        do { try work() } catch { status = error.localizedDescription }
+    private func checkUSBConnection() {
+        guard !busy else { return }
+        let current = ACP.connectedUSBDeviceID()
+        guard current != usbDeviceID else { return }
+        usbDeviceID = current
+        usbConnected = false
+        nodes = []
+        selected = nil
+        activePreset = nil
+        basePreset = nil
+        bass = 0
+        treble = 0
+        refreshSpeakerVolume()
+        refreshAudio()
+        if current != nil {
+            discover()
+        } else {
+            status = "Connect the S400 by USB to control speaker volume and DSP."
+        }
     }
 
     func refreshAudio() {
         speaker = SpeakerOutput.find()
-        volume = Double(speaker?.volume ?? 0)
     }
 
-    func setPlaybackVolume() {
-        action {
-            try speaker?.setVolume(Float(volume))
+    private func refreshSpeakerVolume() {
+        volumeGain = ACPNode.activePlaybackGain(in: nodes)
+        volume = min(1, max(0, Double(volumeGain?.values[2] ?? 0) / 4096))
+    }
+
+    func setSpeakerVolume() {
+        updateSpeakerGain(volume: volume)
+    }
+
+    func toggleSpeakerMute() {
+        guard let volumeGain else { return }
+        updateSpeakerGain(mute: volumeGain.values[1] == 0)
+    }
+
+    private func updateSpeakerGain(volume: Double? = nil, mute: Bool? = nil) {
+        checkUSBConnection()
+        guard canAdjustVolume, let volumeGain else { return }
+        busy = true
+        status = "Updating speaker volume…"
+        Self.dspQueue.async { [self] in
+            let result = Result {
+                try ACP().setSpeakerGain(volumeGain, volume: volume, mute: mute)
+            }
+            DispatchQueue.main.async { [self] in
+                busy = false
+                defer { checkUSBConnection() }
+                switch result {
+                case .success(let verified):
+                    if let index = nodes.firstIndex(where: { $0.id == verified.id }) { nodes[index] = verified }
+                    self.volumeGain = verified
+                    self.volume = min(1, max(0, Double(verified.values[2]) / 4096))
+                    status = "Speaker volume verified • \(verified.name)"
+                case .failure(let error):
+                    self.volumeGain = nil
+                    self.volume = 0
+                    status = "\(error.localizedDescription) Refresh the DSP."
+                }
+            }
         }
-        refreshAudio()
     }
 
     func discover() {
@@ -54,6 +113,7 @@ final class SpeakerController: ObservableObject {
             }
             DispatchQueue.main.async { [self] in
                 busy = false
+                defer { checkUSBConnection() }
                 switch result {
                 case .success(let (found, mode)):
                     nodes = found
@@ -64,6 +124,7 @@ final class SpeakerController: ObservableObject {
                     status = "USB DSP connected • \(found.count) EQ/gain blocks"
                 case .failure(let error): nodes = []; selected = nil; activePreset = nil; usbConnected = false; status = error.localizedDescription
                 }
+                refreshSpeakerVolume()
                 refreshAudio()
             }
         }
@@ -82,6 +143,7 @@ final class SpeakerController: ObservableObject {
             }
             DispatchQueue.main.async { [self] in
                 busy = false
+                defer { checkUSBConnection() }
                 switch result {
                 case .success(let found):
                     nodes = found
@@ -90,6 +152,7 @@ final class SpeakerController: ObservableObject {
                     basePreset = mode
                     bass = 0
                     treble = 0
+                    refreshSpeakerVolume()
                     status = "AIYIMA \(mode.title) • 10 DSP blocks verified"
                 case .failure(let error):
                     activePreset = nil
@@ -120,10 +183,12 @@ final class SpeakerController: ObservableObject {
             }
             DispatchQueue.main.async { [self] in
                 busy = false
+                defer { checkUSBConnection() }
                 switch result {
                 case .success(let (verified, mode)):
                     activePreset = mode
                     if let index = nodes.firstIndex(where: { $0.id == verified.id }) { nodes[index] = verified }
+                    if verified.isGain { refreshSpeakerVolume() }
                     status = "Verified DSP readback • \(verified.name)"
                 case .failure(let error): status = error.localizedDescription
                 }

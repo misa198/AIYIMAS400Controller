@@ -111,23 +111,4 @@ struct SpeakerOutput {
         guard withUnsafeMutableBytes(of: &value, { AudioObjectGetPropertyData(id, &addr, 0, nil, &size, $0.baseAddress!) }) == noErr else { return nil }
         return value
     }
-
-    func setVolume(_ value: Float) throws {
-        try set(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, value)
-    }
-
-    func setMute(_ value: Bool) throws {
-        try set(kAudioDevicePropertyMute, UInt32(value ? 1 : 0))
-    }
-
-    private func set<T>(_ selector: AudioObjectPropertySelector, _ value: T) throws {
-        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeOutput, mElement: 0)
-        var copy = value
-        let result = withUnsafeBytes(of: &copy) {
-            AudioObjectSetPropertyData(id, &address, 0, nil, UInt32($0.count), $0.baseAddress!)
-        }
-        guard result == noErr else {
-            throw ControllerError(message: "Speaker audio setting unavailable (\(result)).")
-        }
-    }
 }

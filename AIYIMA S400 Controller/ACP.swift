@@ -1,4 +1,5 @@
 import Foundation
+import IOKit
 
 struct ControllerError: LocalizedError {
     var message: String
@@ -12,12 +13,29 @@ struct ACPNode: Identifiable {
     var values: [Int16]
     var isEQ: Bool { type == 4 && values.count == 53 }
     var isGain: Bool { type == 15 && values.count == 3 }
+
+    static func activePlaybackGain(in nodes: [ACPNode]) -> ACPNode? {
+        let active = nodes.filter { $0.isGain && $0.name.hasPrefix("1:") && $0.values[0] == 1 }
+        return active.count == 1 ? active[0] : nil
+    }
 }
 
 final class ACP {
     private let context: OpaquePointer
     private let device: OpaquePointer
     private let reportSize = 256
+
+    static func connectedUSBDeviceID() -> UInt64? {
+        let matching: [String: Any] = [
+            "IOProviderClass": "IOUSBHostDevice",
+            "IOPropertyMatch": ["idVendor": 0x8888, "idProduct": 0x1717],
+        ]
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, matching as CFDictionary)
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        var id: UInt64 = 0
+        return IORegistryEntryGetRegistryEntryID(service, &id) == KERN_SUCCESS ? id : nil
+    }
 
     init() throws {
         var ctx: OpaquePointer?
@@ -26,7 +44,7 @@ final class ACP {
         }
         guard let handle = libusb_open_device_with_vid_pid(ctx, 0x8888, 0x1717) else {
             libusb_exit(ctx)
-            throw ControllerError(message: "Connect AIYIMA S400 in USB mode (8888:1717).")
+            throw ControllerError(message: "Connect AIYIMA S400 by USB (8888:1717).")
         }
         guard libusb_claim_interface(handle, 3) == 0 else {
             libusb_close(handle)
@@ -121,7 +139,21 @@ final class ACP {
         return nodes
     }
 
-    func apply(_ node: ACPNode) throws -> ACPNode {
+    func setSpeakerGain(_ expected: ACPNode, volume: Double? = nil, mute: Bool? = nil) throws -> ACPNode {
+        guard var gain = ACPNode.activePlaybackGain(in: try discover()),
+              gain.id == expected.id, gain.name == expected.name else {
+            throw ControllerError(message: "Speaker input changed. Refresh the DSP.")
+        }
+        if let volume {
+            guard (0...1).contains(volume) else { throw ControllerError(message: "Invalid speaker volume.") }
+            gain.values[2] = Int16((volume * 4096).rounded())
+        }
+        if let mute { gain.values[1] = mute ? 1 : 0 }
+        let fields: [Int] = (volume == nil ? [] : [2]) + (mute == nil ? [] : [1])
+        return try apply(gain, speakerGainFields: fields)
+    }
+
+    func apply(_ node: ACPNode, speakerGainFields: [Int]? = nil) throws -> ACPNode {
         // Confirm the device still reports the same schema before sending a write.
         let types = try catalogTypes()
         let index = Int(node.id) - 0x81
@@ -131,8 +163,11 @@ final class ACP {
             throw ControllerError(message: "DSP schema changed. Discover the device again.")
         }
         let original = try nodeValues(node.id)
+        if speakerGainFields != nil && original[0] != 1 {
+            throw ControllerError(message: "Speaker input changed. Refresh the DSP.")
+        }
         let desired = node.values
-        let changes = desired.indices.filter { desired[$0] != original[$0] && !(node.isEQ && $0 == 2) }
+        let changes = (speakerGainFields ?? Array(desired.indices)).filter { desired[$0] != original[$0] && !(node.isEQ && $0 == 2) }
 
         func write(_ values: [Int16], indexes: [Int]) throws {
             // Set the band enable flags last, after configuring its frequency and Q.
@@ -148,8 +183,11 @@ final class ACP {
             try write(desired, indexes: changes)
             var verified = node
             verified.values = try nodeValues(node.id)
-            guard changes.allSatisfy({ verified.values[$0] == desired[$0] }) else {
+            guard (speakerGainFields ?? changes).allSatisfy({ verified.values[$0] == desired[$0] }) else {
                 throw ControllerError(message: "DSP readback differed from the request.")
+            }
+            if speakerGainFields != nil && verified.values[0] != 1 {
+                throw ControllerError(message: "Speaker input changed. Refresh the DSP.")
             }
             return verified
         } catch {

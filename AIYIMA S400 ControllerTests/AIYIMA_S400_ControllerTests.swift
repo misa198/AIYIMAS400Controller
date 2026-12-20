@@ -18,6 +18,15 @@ final class AIYIMA_S400_ControllerTests: XCTestCase {
         // Put teardown code here. This method is called after the invocation of each test method in the class.
     }
 
+    func testActivePlaybackGain() {
+        let usb = ACPNode(id: 0x83, name: "1:USB Device Gain", type: 15, values: [1, 0, 2048])
+        var bluetooth = ACPNode(id: 0x81, name: "1:BT Play Gain", type: 15, values: [0, 0, 4096])
+        XCTAssertEqual(ACPNode.activePlaybackGain(in: [bluetooth, usb])?.id, usb.id)
+        XCTAssertNil(ACPNode.activePlaybackGain(in: [bluetooth]))
+        bluetooth.values[0] = 1
+        XCTAssertNil(ACPNode.activePlaybackGain(in: [bluetooth, usb]))
+    }
+
     func testExample() throws {
         // This is an example of a functional test case.
         // Use XCTAssert and related functions to verify your tests produce the correct results.

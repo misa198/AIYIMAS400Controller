@@ -3,6 +3,8 @@ import SwiftUI
 struct TrayPanelView: View {
     @ObservedObject var model: SpeakerController
 
+    private var isMuted: Bool { model.volumeGain?.values[1] == 1 }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -25,26 +27,33 @@ struct TrayPanelView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Volume")
-                    Spacer()
-                    Text(model.speaker?.volume == nil ? "—" : "\(Int(model.volume * 100))%")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                .font(.callout)
+                Text("Speaker volume")
+                    .font(.callout)
 
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Image(systemName: "speaker.fill")
                         .foregroundStyle(.secondary)
                     Slider(value: $model.volume, in: 0...1, onEditingChanged: { editing in
-                        if !editing { model.setPlaybackVolume() }
+                        if !editing { model.setSpeakerVolume() }
                     })
-                    .accessibilityLabel("Volume")
-                    .disabled(model.speaker?.volume == nil)
-                    Image(systemName: "speaker.wave.3.fill")
+                    .accessibilityLabel("Speaker volume")
+                    Text(model.volumeGain == nil ? "—" : "\(Int((model.volume * 100).rounded()))%")
+                        .font(.callout)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
+                        .frame(width: 40, alignment: .trailing)
+                    Button {
+                        model.toggleSpeakerMute()
+                    } label: {
+                        Text(isMuted ? "Unmute" : "Mute")
+                            .frame(width: 52)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(isMuted ? "Unmute speaker" : "Mute speaker")
+                    .accessibilityLabel(isMuted ? "Unmute speaker" : "Mute speaker")
                 }
+                .disabled(!model.canAdjustVolume)
             }
 
             Divider()

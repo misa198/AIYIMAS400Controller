@@ -3,8 +3,13 @@ import AppKit
 import CoreBluetooth
 
 struct ContentView: View {
+    private enum Section: Hashable {
+        case controls, dsp, bluetooth, settings
+    }
+
     @ObservedObject var model: SpeakerController
     @ObservedObject private var ble: BluetoothScan
+    @State private var selectedTab: Section = .controls
     let onTrayVisibilityChanged: (Bool) -> Void
 
     init(model: SpeakerController, onTrayVisibilityChanged: @escaping (Bool) -> Void) {
@@ -36,22 +41,31 @@ struct ContentView: View {
                 Button("Refresh") { model.discover() }.disabled(model.busy)
             }.padding(20)
             Divider()
-            TabView {
-                audioTab.tabItem { Label("Controls", systemImage: "slider.horizontal.3") }
-                dspTab.tabItem { Label("DSP / EQ", systemImage: "waveform.path") }
-                bluetoothTab.tabItem { Label("Bluetooth", systemImage: "antenna.radiowaves.left.and.right") }
-                PresentationSettings(onTrayVisibilityChanged: onTrayVisibilityChanged).tabItem { Label("Settings", systemImage: "gearshape") }
-            }.padding(14)
+            TabView(selection: $selectedTab) {
+                Tab("Controls", systemImage: "slider.horizontal.3", value: Section.controls) { audioTab }
+                Tab("DSP / EQ", systemImage: "waveform.path", value: Section.dsp) { dspTab }
+                Tab("Bluetooth", systemImage: "antenna.radiowaves.left.and.right", value: Section.bluetooth) { bluetoothTab }
+                Tab("Settings", systemImage: "gearshape", value: Section.settings) {
+                    PresentationSettings(onTrayVisibilityChanged: onTrayVisibilityChanged)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(14)
             Divider()
             HStack {
-                if model.busy { ProgressView().controlSize(.small) }
-                Text(model.status).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-                Spacer()
-            }.padding(12)
-        }
-        .background {
-            Color(nsColor: .windowBackgroundColor)
-                .ignoresSafeArea()
+                ZStack {
+                    if model.busy { ProgressView().controlSize(.small) }
+                }.frame(width: 16)
+                Text(model.status)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+                    .help(model.status)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: 34)
+            .padding(12)
         }
         .onAppear { model.loadOnce() }
 
@@ -60,20 +74,19 @@ struct ContentView: View {
     var audioTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                GroupBox("Playback volume • macOS") {
+                GroupBox("Speaker volume • USB DSP") {
                     HStack {
                         Image(systemName: "speaker.fill")
                         Slider(value: $model.volume, in: 0...1, onEditingChanged: { editing in
-                            if !editing { model.setPlaybackVolume() }
-                        }).disabled(model.speaker?.volume == nil)
-                        Text("\(Int(model.volume * 100))%").monospacedDigit().frame(width: 54)
-                        Button(model.speaker?.mute == true ? "Unmute" : "Mute") {
-                            model.action { if let speaker = model.speaker { try speaker.setMute(!(speaker.mute ?? false)); model.refreshAudio() } }
-                        }.disabled(model.speaker?.mute == nil)
-                    }.padding(8)
-                    if model.speaker?.volume == nil {
-                        Text("The connected audio device does not expose macOS volume. Use the USB DSP gain below.").font(.caption).foregroundStyle(.secondary)
-                    }
+                            if !editing { model.setSpeakerVolume() }
+                        }).accessibilityLabel("Speaker volume")
+                        Text(model.volumeGain == nil ? "—" : "\(Int((model.volume * 100).rounded()))%").monospacedDigit().frame(width: 54)
+                        Button(model.volumeGain?.values[1] == 1 ? "Unmute" : "Mute") {
+                            model.toggleSpeakerMute()
+                        }
+                    }.padding(8).disabled(!model.canAdjustVolume)
+                    Text(model.volumeGain?.name ?? (model.usbConnected ? "Refresh to read the active speaker input." : "Connect by USB and read DSP to adjust the speaker volume."))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 GroupBox("Sound mode • AIYIMA presets") {
                     VStack(alignment: .leading, spacing: 10) {
@@ -218,7 +231,7 @@ struct ContentView: View {
                 HStack { Text(device.name ?? "Unnamed device"); Spacer(); Button("Inspect services") { ble.inspect(device) } }
             }
             List(ble.services, id: \.self) { line in Text(line).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
-            Text("Bluetooth audio volume is available in Controls. Renaming the speaker, DSP over BLE, and switching hardware input modes require a confirmed device command.").foregroundStyle(.secondary)
+            Text("Speaker volume requires a USB DSP connection. Renaming the speaker, DSP over BLE, and switching hardware input modes require a confirmed device command.").foregroundStyle(.secondary)
         }.padding(16)
     }
 

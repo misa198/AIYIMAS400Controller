@@ -34,6 +34,31 @@ final class AIYIMA_S400_ControllerUITests: XCTestCase {
     }
 
     @MainActor
+    func testTabLayoutStaysStable() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let tabs = ["Controls", "DSP / EQ", "Bluetooth", "Settings"].map {
+            app.descendants(matching: .any).matching(identifier: $0).firstMatch
+        }
+        for tab in tabs { XCTAssertTrue(tab.waitForExistence(timeout: 5)) }
+        let frames = tabs.map(\.frame)
+        for index in [1, 2, 3, 0, 2, 0] {
+            tabs[index].click()
+            if index == 2 {
+                XCTAssertTrue(app.staticTexts["Bluetooth LE diagnostics"].waitForExistence(timeout: 5))
+                app.buttons["Refresh"].click()
+                XCTAssertTrue(app.staticTexts["Bluetooth LE diagnostics"].exists)
+            } else if index == 3 {
+                XCTAssertTrue(app.staticTexts["Quick access to volume and sound modes from the menu bar."].waitForExistence(timeout: 5))
+            }
+            for (tab, initial) in zip(tabs, frames) {
+                XCTAssertEqual(tab.frame.midX, initial.midX, accuracy: 1)
+                XCTAssertEqual(tab.frame.midY, initial.midY, accuracy: 1)
+            }
+        }
+    }
+
+    @MainActor
     func testLaunchPerformance() throws {
         // This measures how long it takes to launch your application.
         measure(metrics: [XCTApplicationLaunchMetric()]) {
